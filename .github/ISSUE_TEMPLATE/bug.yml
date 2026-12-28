@@ -1,0 +1,25 @@
+name: Bug
+description: Something looks wrong or doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Screen stuck? Run `cottonrag restore` on Linux, or quit the app on macOS."
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: "And what did you expect? A phone photo helps: screenshots often leave the filter out." }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: How to make it happen }
+  - type: dropdown
+    id: system
+    attributes: { label: System, options: [Linux with Omarchy, Linux with Hyprland, "macOS, Apple silicon", "macOS, Intel"] }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Versions, placeholder: "Cottonrag 0.1.0, Hyprland 0.57 or macOS 26.1" }
+    validations: { required: true }
+  - type: textarea
+    id: status
+    attributes: { label: "Linux: output of `cottonrag status --json`", render: json }

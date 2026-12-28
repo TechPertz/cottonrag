@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or idea
+    url: https://github.com/fyresmith/cottonrag/discussions
+    about: Ask, suggest, or show your setup.
+  - name: Security problem
+    url: https://github.com/fyresmith/cottonrag/security/advisories/new
+    about: Please report these privately.

@@ -1,0 +1,19 @@
+name: New look
+description: Suggest a paper, ink or mood
+labels: [look, enhancement]
+body:
+  - type: input
+    id: name
+    attributes: { label: Name, placeholder: Newsprint }
+    validations: { required: true }
+  - type: input
+    id: paper
+    attributes: { label: Paper color (what white becomes), placeholder: "#E9DABD" }
+    validations: { required: true }
+  - type: input
+    id: ink
+    attributes: { label: Ink color (what black becomes), placeholder: "#3A2A1C" }
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes: { label: When would you use it, description: "Add how much original color (0 to 1) and grain (0 to 1) if you know. Pictures welcome." }
