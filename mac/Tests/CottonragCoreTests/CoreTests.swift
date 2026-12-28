@@ -8,7 +8,13 @@ final class CoreTests: XCTestCase {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../core/modes.json"))
 
     func apply(_ m: [Float], _ c: [Double]) -> [Double] {
-        (0..<3).map { r in (0..<3).reduce(Double(m[r * 5 + 4])) { $0 + Double(m[r * 5 + $1]) * c[$1] } }
+        var out: [Double] = []
+        for r in 0..<3 {
+            var v = Double(m[r * 5 + 4])
+            for k in 0..<3 { v += Double(m[r * 5 + k]) * c[k] }
+            out.append(v)
+        }
+        return out
     }
 
     func testEveryModeInOrderLoads() { XCTAssertEqual(Set(modes.keys), Set(Mode.order)) }
@@ -44,7 +50,11 @@ final class CoreTests: XCTestCase {
     func testGrainIsCenteredAndSeamless() {
         let n = 256, t = cottonTile(side: n, pitch: 0.1)
         XCTAssertEqual(Double(t.reduce(0, +)) / Double(n * n), 0, accuracy: 0.03)
-        func step(_ a: Int, _ b: Int) -> Float { (0..<n).reduce(0) { $0 + abs(t[$1 * n + a] - t[$1 * n + b]) } / Float(n) }
+        func step(_ a: Int, _ b: Int) -> Float {
+            var sum: Float = 0
+            for y in 0..<n { sum += abs(t[y * n + a] - t[y * n + b]) }
+            return sum / Float(n)
+        }
         XCTAssertLessThan(step(n - 1, 0), step(n / 2, n / 2 + 1) * 1.5)
     }
 
