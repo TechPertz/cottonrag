@@ -73,9 +73,13 @@ void main() {
     // Black becomes ink, white becomes paper.
     vec3 page = mix(INK, PAPER, c);
 
-    // Grain shows on the page and mostly disappears under ink.
-    if (grainAmount > 0.0)
-        page *= 1.0 + grainAmount * 0.13 * cotton(gl_FragCoord.xy * pitch, pitch) * mix(0.35, 1.0, gray);
+    // Grain is added, not multiplied, so photos and dark areas sit on the same
+    // sheet as white ones. Mid-tones get the most, like ink taking unevenly to
+    // paper; solid ink gets half, which keeps text clean.
+    if (grainAmount > 0.0) {
+        float take = mix(0.5, 1.0, gray) + 1.4 * gray * (1.0 - gray);
+        page += PAPER * (grainAmount * 0.13 * take * cotton(gl_FragCoord.xy * pitch, pitch));
+    }
 
     // Dim last, with sub-step dithering so low brightness does not band.
     fragColor = vec4(clamp(page * brightness + dither / 255.0, 0.0, 1.0), 1.0);

@@ -11,7 +11,9 @@ screen's own encoding unless noted.
 4. **Levels** (optional): round to N steps with an 8×8 ordered dither.
 5. **Page:** `ink + (paper - ink) × value`, per channel. Black becomes ink, white
    becomes paper.
-6. **Grain:** multiply by `1 + texture × 0.13 × cotton`, at 35% strength on ink.
+6. **Grain:** add `paper × texture × 0.13 × take × cotton`, where
+   `take = 0.5 + 0.5 gray + 1.4 gray (1 - gray)`. Adding rather than multiplying
+   keeps the texture visible in photos and dark areas. Mid-tones get the most.
    The grain is one layer of tooth and two of crossed fibres, laid out in
    millimetres, so it is the same physical size on every screen. It never moves.
 7. **Brightness:** multiply, then add a dither of under one 8-bit step so dimmed
