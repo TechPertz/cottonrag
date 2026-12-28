@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="page" x1="0" y1="0" x2="0.7" y2="1"><stop offset="0" stop-color="#F3EDDF"/><stop offset="1" stop-color="#DDD4C0"/></linearGradient>
+<linearGradient id="screen" gradientUnits="userSpaceOnUse" x1="590" y1="940" x2="940" y2="590"><stop offset="0" stop-color="#2D6CDF"/><stop offset="0.36" stop-color="#1FB59A"/><stop offset="0.66" stop-color="#FFC23C"/><stop offset="1" stop-color="#F0532D"/></linearGradient>
+<linearGradient id="curl" gradientUnits="userSpaceOnUse" x1="566" y1="566" x2="742" y2="742"><stop offset="0" stop-color="#CDC2AB"/><stop offset="0.45" stop-color="#FFFBF1"/><stop offset="1" stop-color="#CFC4AD"/></linearGradient>
+<linearGradient id="shade" gradientUnits="userSpaceOnUse" x1="742" y1="742" x2="800" y2="800"><stop offset="0" stop-color="#14110D" stop-opacity="0.42"/><stop offset="1" stop-color="#14110D" stop-opacity="0"/></linearGradient>
+<clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+<clipPath id="sheet"><path d="M100 100H924V560L560 924H100Z"/></clipPath>
+<filter id="grain" x="0" y="0" width="1" height="1"><feTurbulence type="fractalNoise" baseFrequency="0.16 0.11" numOctaves="3" seed="7"/><feColorMatrix values="0 0 0 0 0.25  0 0 0 0 0.21  0 0 0 0 0.15  0 0 0 0.55 -0.2"/></filter>
+</defs>
+<g clip-path="url(#tile)">
+<path d="M930 550L550 930H930Z" fill="url(#screen)"/>
+<path d="M924 560L560 924H924Z" fill="url(#shade)"/>
+<g clip-path="url(#sheet)">
+<rect x="100" y="100" width="824" height="824" fill="url(#page)"/>
+<rect x="100" y="100" width="824" height="824" filter="url(#grain)" opacity="0.55"/>
+<g fill="none" stroke="#26221C" stroke-width="44" stroke-linecap="round"><path d="M262 316H650"/><path d="M262 446H732"/><path d="M262 576H520"/></g>
+</g>
+<path d="M924 560C830 590 720 575 640 545Q566 566 545 640C575 720 590 830 560 924Z" fill="url(#curl)"/>
+</g>
+</svg>

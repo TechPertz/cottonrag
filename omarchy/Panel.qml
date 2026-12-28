@@ -210,7 +210,7 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.on ? "󰎞" : "󱇗"
+    iconComponent: Component { PageIcon { on: root.on; color: button.foreground; size: button.visualIconSize } }
     tooltipText: root.on ? strings.t("tooltip.on").arg(root.label(root.st.mode)) : strings.t("tooltip.off")
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.toggleRow("power")
@@ -453,7 +453,7 @@ Panel {
             foreground: root.foreground
             fontFamily: root.fontFamily
             iconComponent: Component {
-              Txt { text: root.on ? "󰎞" : "󱇗"; font.pixelSize: Style.font.display }
+              PageIcon { on: root.on; color: root.foreground; size: Style.font.display }
             }
             trailingControl: Component {
               ToggleSwitch {

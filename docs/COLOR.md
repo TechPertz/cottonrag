@@ -22,6 +22,13 @@ screen's own encoding unless noted.
 **Held backlight:** hardware level `L` (0 to 1) becomes a picture brightness of
 `L^(1/2.2)`, which gives about the same light.
 
+## macOS
+
+The same page, saturation and invert steps as one color matrix, so gray is taken
+in the screen's encoding (without the square root in step 1) and strong colors
+come out slightly darker. Grain is a repeating 1024-pixel tile added at an even
+strength (`take` is 0.85), and there are no levels or dither.
+
 ## Cost
 
 Measured on a Ryzen integrated GPU (Lucienne) with one 3840×2160 screen fully

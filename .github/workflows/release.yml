@@ -1,0 +1,37 @@
+name: Release
+# Push a tag like v0.1.0. It must match the version in Cargo.toml.
+on:
+  push: { tags: ["v*"] }
+permissions: { contents: read }
+jobs:
+  linux:
+    runs-on: ubuntu-22.04 # an old glibc, so the program runs on newer systems too
+    steps:
+      - uses: actions/checkout@v4
+      - run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - run: cargo test --locked
+      - run: packaging/linux.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: dist/*.tar.gz, if-no-files-found: error }
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path mac
+      - run: mac/build.sh --universal
+      - run: lipo -archs mac/dist/Cottonrag.app/Contents/MacOS/Cottonrag | grep x86_64 | grep arm64
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: mac/dist/*.zip, if-no-files-found: error }
+  publish:
+    needs: [linux, mac]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - run: cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - run: |
+          awk -v v="## ${GITHUB_REF_NAME#v}" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" out/* --title "Cottonrag ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag
+        env: { GH_TOKEN: "${{ github.token }}" }
