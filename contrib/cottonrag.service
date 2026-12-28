@@ -1,0 +1,14 @@
+[Unit]
+Description=Cottonrag paper screen
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/cottonrag daemon
+# Runs after any exit, crashes included, so the screen is never left dimmed.
+ExecStopPost=%h/.local/bin/cottonrag restore
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

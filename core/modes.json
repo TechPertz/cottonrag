@@ -1,0 +1,9 @@
+{
+  "paper":  { "about": "Warm grayscale on soft white, for daytime",      "paper": "#EDE6D6", "ink": "#2B2926", "saturation": 0.0, "texture": 0.5, "levels": 0 },
+  "matte":  { "about": "Full color, softened like a printed page",       "paper": "#F1ECE1", "ink": "#1F1D1B", "saturation": 0.9, "texture": 0.5, "levels": 0 },
+  "eink":   { "about": "16 dithered grays, like an e-reader",            "paper": "#DAD9D1", "ink": "#30302E", "saturation": 0.0, "texture": 0.3, "levels": 16 },
+  "sunset": { "about": "Warmer page for late afternoon",                 "paper": "#E8D2AC", "ink": "#2A2219", "saturation": 0.0, "texture": 0.5, "levels": 0 },
+  "amber":  { "about": "Reading under a lamp",                           "paper": "#DBA35A", "ink": "#1D130A", "saturation": 0.0, "texture": 0.45, "levels": 0 },
+  "ember":  { "about": "Darker and dimmer, before bed",                  "paper": "#A85F2B", "ink": "#130A04", "saturation": 0.0, "texture": 0.4, "levels": 0 },
+  "red":    { "about": "Deep red with almost no blue or green",          "paper": "#9C1C08", "ink": "#0C0100", "saturation": 0.0, "texture": 0.3, "levels": 0 }
+}

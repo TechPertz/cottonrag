@@ -1,0 +1,76 @@
+# Cottonrag
+
+Makes your screen look like paper: soft whites, dark ink instead of black, and a
+fine cotton grain. Whole desktop, every app, full refresh rate. Free and open source.
+
+![Paper mode on a white page and a dark editor](docs/paper.png)
+
+**Works today:** Linux with Hyprland. **Planned:** macOS, then KDE and GNOME.
+
+## Install
+
+```sh
+cargo build --release
+install -Dm755 target/release/cottonrag ~/.local/bin/cottonrag
+cottonrag toggle
+```
+
+## Use
+
+```sh
+cottonrag toggle            # on / off
+cottonrag mode eink         # paper matte eink sunset amber ember red, or auto
+cottonrag next              # step through modes
+cottonrag brightness -5     # dim the picture, not the backlight
+cottonrag texture 30        # grain strength
+cottonrag invert            # for dark themes
+cottonrag restore           # put the screen back if anything goes wrong
+```
+
+`auto` (the default) moves slowly between modes: paper by day, amber from 18:00,
+ember from 22:00. Change this and everything else in
+`~/.config/cottonrag/config.toml`; start from [the example](contrib/config.example.toml).
+
+Key bindings for a Lua Hyprland config (`hyprland.lua`):
+
+```lua
+hl.bind("SUPER + CTRL + Y", hl.dsp.exec_cmd("cottonrag toggle"))
+```
+
+or for `hyprland.conf`: `bind = SUPER CTRL, Y, exec, cottonrag toggle`
+
+To start it at login, and have the screen put back even after a crash:
+
+```sh
+install -Dm644 contrib/cottonrag.service -t ~/.config/systemd/user
+systemctl --user enable --now cottonrag
+```
+
+## Good to know
+
+- **Screenshots and screen sharing keep true colors.** Hyprland leaves screen
+  shaders out of captures.
+- **Photos and video:** list apps under `true_color`, and a monitor returns to
+  normal while one is in front on it. `matte` mode keeps color everywhere.
+- **Dark themes** give dark gray pages. Use a light theme, or `cottonrag invert`.
+- **Night light stacks.** Turn off hyprsunset or similar, or colors shift twice.
+- **The mouse pointer** is drawn by the hardware and is not filtered unless you
+  set `filter_cursor = true`.
+- **Cost:** only changed parts of the screen are redrawn, so a still page is
+  nearly free. Full-screen motion is not: see [docs/COLOR.md](docs/COLOR.md).
+  `texture 0` removes most of it.
+
+## Flicker
+
+Some screens dim by switching the backlight on and off quickly (PWM).
+`hold_backlight` keeps the backlight at 100% and dims the picture to match
+instead. The old level is saved first and comes back when you turn Cottonrag off.
+It uses more power and lowers contrast, so leave it off if your screen is
+flicker-free. It cannot fix a screen that flickers at full brightness.
+
+Cottonrag is about comfort and looks. It makes no medical claims, and it cannot
+make a backlit screen reflective like real e-ink.
+
+## License
+
+MIT

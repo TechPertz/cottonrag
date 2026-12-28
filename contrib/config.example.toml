@@ -1,0 +1,38 @@
+# ~/.config/cottonrag/config.toml
+# Every line is optional; these are examples. Run `cottonrag reload` after editing.
+
+mode = "auto"            # follow the schedule, or name one mode
+brightness = 1.0         # software dimming, 0.1 to 1.0
+fade_minutes = 30        # how slowly the schedule moves between modes
+
+# Hold the real backlight at 100% and dim the picture instead. This helps on
+# screens that flicker (PWM) when dimmed. On flicker-free screens leave it off:
+# a lower backlight gives better contrast. "never", "plugged-in" or "always".
+# Laptop panels need brightnessctl; external monitors need ddcutil.
+hold_backlight = "never"
+
+calm = false             # turn off animations and blur while paper is on
+filter_cursor = false    # also filter the mouse pointer (uses a software cursor)
+
+# A monitor goes back to true color while one of these apps is in front on it.
+# Window class, or title: plus a title. * matches anything.
+true_color = ["mpv", "imv", "gimp*", "title:*YouTube*"]
+
+schedule = [
+  { at = "07:00", mode = "paper" },
+  { at = "18:00", mode = "amber" },
+  { at = "22:00", mode = "ember" },
+]
+
+# [monitor."HDMI-A-1"]
+# enabled = true
+# brightness = 0.9
+# texture = 0.4
+
+# Your own mode: white becomes `paper`, black becomes `ink`.
+[modes.sepia]
+about = "Old book"
+paper = "#E9DABD"
+ink = "#3A2A1C"
+saturation = 0.2
+texture = 0.7

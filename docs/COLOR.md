@@ -1,0 +1,28 @@
+# How the page is made
+
+The same steps on every platform. `core/modes.json` holds the modes and
+`core/paper.frag` is the reference implementation. Values are 0 to 1, in the
+screen's own encoding unless noted.
+
+1. **Gray:** `gray = sqrt(0.2126 r² + 0.7152 g² + 0.0722 b²)`. This is luminance
+   in linear light, with gamma 2 standing in for the sRGB curve.
+2. **Invert** (optional): flips lightness, keeps hue.
+3. **Saturation:** mix from gray back toward the original color.
+4. **Levels** (optional): round to N steps with an 8×8 ordered dither.
+5. **Page:** `ink + (paper - ink) × value`, per channel. Black becomes ink, white
+   becomes paper.
+6. **Grain:** multiply by `1 + texture × 0.13 × cotton`, at 35% strength on ink.
+   The grain is one layer of tooth and two of crossed fibres, laid out in
+   millimetres, so it is the same physical size on every screen. It never moves.
+7. **Brightness:** multiply, then add a dither of under one 8-bit step so dimmed
+   gradients do not band.
+
+**Held backlight:** hardware level `L` (0 to 1) becomes a picture brightness of
+`L^(1/2.2)`, which gives about the same light.
+
+## Cost
+
+Measured on a Ryzen integrated GPU (Lucienne) with one 3840×2160 screen fully
+redrawing at 60 fps: the shader added about 7 points of GPU use with grain, and
+nothing measurable with `texture 0`. Expect a few points of noise. An earlier
+version with integer hashing added about 18, so the noise uses floats only.
