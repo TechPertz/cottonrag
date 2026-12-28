@@ -2,11 +2,13 @@ mod backlight;
 mod daemon;
 mod hypr;
 mod look;
+mod service;
 mod session;
 mod shader;
+mod windows;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::ExitCode;
 
 const HELP: &str = "\
 cottonrag - make your screen look like paper
@@ -19,7 +21,12 @@ cottonrag - make your screen look like paper
   cottonrag brightness 70|+5|-5 dim in software (10-100)
   cottonrag texture 0-100       strength of the paper grain
   cottonrag levels N            gray levels, 2-64 (16 is e-ink); 0 for smooth
-  cottonrag invert              swap light and dark, for dark themes
+  cottonrag invert [on|off]     swap light and dark, for dark themes
+  cottonrag color [on|off]      keep the focused window in true color
+  cottonrag schedule 07:00=paper 18:00=amber ...
+  cottonrag set NAME on|off     instant-workspaces, true-color-video, calm,
+                                filter-cursor, hold-backlight
+  cottonrag autostart on|off    start at login
   cottonrag reset               forget the changes above and use the config
   cottonrag status [--json]
   cottonrag reload              read the config again
@@ -60,19 +67,39 @@ fn run(args: &[String]) -> Result<String, String> {
         None | Some("help" | "-h" | "--help") => Ok(HELP.into()),
         Some("-V" | "--version") => Ok(concat!("cottonrag ", env!("CARGO_PKG_VERSION")).into()),
         Some("daemon") => daemon::run().map(|_| String::new()),
+        Some("restore") if args.get(1).is_some_and(|a| a == "--after-exit") => {
+            // From systemd. A new daemon may already be up, and then the screen is its business.
+            if daemon::send(&["ping".into()]).is_none() {
+                session::restore()?;
+            }
+            Ok(String::new())
+        }
+        Some("autostart") => {
+            let on = match args.get(1).map(String::as_str) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return Err("say on or off".into()),
+            };
+            service::autostart(on)?;
+            // Any command makes the daemon republish its status for the panel.
+            let _ = daemon::send(&["refresh".into()]);
+            Ok(format!("Start at login: {}", if on { "on" } else { "off" }))
+        }
         Some("restore") => {
-            // A running daemon would put the look straight back, so switch it off first.
+            // A running daemon would put the look straight back, so switch it off and stop it first.
             let _ = daemon::send(&["off".into()]);
+            let _ = daemon::send(&["quit".into()]);
             session::restore()?;
             Ok("Screen restored".into())
         }
         Some("modes") => {
             let c = look::Config::load()?;
-            Ok(c.modes.iter().map(|(n, m)| format!("{n:<10}{}", m.about)).collect::<Vec<_>>().join("\n"))
+            Ok(c.mode_names().iter().map(|n| format!("{n:<10}{}", c.modes[n].about)).collect::<Vec<_>>().join("\n"))
         }
         Some(_) => match daemon::send(args) {
             Some(r) => r,
-            None if matches!(args[0].as_str(), "off" | "status" | "reload") => Err("cottonrag is not running".into()),
+            None if args[0] == "status" && args.get(1).is_some_and(|a| a == "--json") => daemon::idle_status(),
+            None if matches!(args[0].as_str(), "off" | "status" | "reload" | "color" | "windows") => Err("cottonrag is not running".into()),
             None => {
                 start()?;
                 daemon::send(args).unwrap_or_else(|| Err("the daemon stopped unexpectedly".into()))
@@ -82,18 +109,12 @@ fn run(args: &[String]) -> Result<String, String> {
 }
 
 fn start() -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
     look::Config::load()?; // report config mistakes here, where they can be seen
-    let mut c = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-    c.arg("daemon").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
-    let mut child = c.spawn().map_err(|e| e.to_string())?;
+    service::spawn()?;
     for _ in 0..60 {
         std::thread::sleep(std::time::Duration::from_millis(50));
         if daemon::send(&["ping".into()]).is_some() {
             return Ok(());
-        }
-        if let Ok(Some(_)) = child.try_wait() {
-            break;
         }
     }
     Err("the daemon did not start; run `cottonrag daemon` to see why".into())

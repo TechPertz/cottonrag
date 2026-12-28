@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Cottonrag
+Comment=Make the screen look like paper
+Exec=omarchy-shell calebsmith.cottonrag toggle
+Icon=accessories-text-editor
+Categories=Utility;Settings;
+Keywords=paper;e-ink;eink;reading;night;grayscale;

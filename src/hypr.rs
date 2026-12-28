@@ -65,6 +65,38 @@ pub fn set(option: &str, value: &Value) -> Result<(), String> {
     Err(format!("Hyprland refused {option}: {} / {}", first.trim(), second.trim()))
 }
 
+/// The workspace switch animation as it is now, for `set_workspace_animation`.
+pub fn workspace_animation() -> Result<Value, String> {
+    let all = json("animations")?;
+    let find = |n: &str| all[0].as_array().and_then(|a| a.iter().find(|x| x["name"] == n)).cloned();
+    let own = find("workspaces").ok_or("Hyprland has no workspaces animation")?;
+    if own["overridden"] == true {
+        return Ok(own);
+    }
+    // Not set anywhere: it follows the global one.
+    find("global").ok_or("Hyprland has no global animation".into())
+}
+
+pub fn set_workspace_animation(a: &Value) -> Result<(), String> {
+    let on = a["enabled"] == true;
+    let (speed, bezier, style) = (a["speed"].as_f64().unwrap_or(0.0), a["bezier"].as_str().unwrap_or(""), a["style"].as_str().unwrap_or(""));
+    let (mut lua, mut conf) = (format!("leaf = \"workspaces\", enabled = {on}"), format!("workspaces,{}", on as u8));
+    if on && speed > 0.0 {
+        let bezier = if bezier.is_empty() { "default" } else { bezier };
+        lua += &format!(", speed = {speed}, bezier = {}", Value::from(bezier));
+        conf += &format!(",{speed},{bezier}");
+        if !style.is_empty() {
+            lua += &format!(", style = {}", Value::from(style));
+            conf += &format!(",{style}");
+        }
+    }
+    let first = request(&format!("eval hl.animation({{ {lua} }})"))?;
+    if first.trim() == "ok" || request(&format!("keyword animation {conf}"))?.trim() == "ok" {
+        return Ok(());
+    }
+    Err(format!("Hyprland refused the workspace animation: {}", first.trim()))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

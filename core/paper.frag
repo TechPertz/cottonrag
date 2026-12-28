@@ -16,11 +16,18 @@ const float SATURATION = @SATURATION@;
 const float LEVELS = @LEVELS@;
 const bool  INVERT = @INVERT@;
 
-// Per-monitor: false = leave this monitor alone.
-bool monitorLook(out float pitch, out float brightness, out float grainAmount) {
+bool inside(vec2 p, vec4 r, float radius) {
+    vec2 d = abs(p - r.xy - r.zw * 0.5) - r.zw * 0.5 + radius;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) <= radius;
+}
+
+// Per-monitor. False = leave this pixel alone: the monitor is off the list, or
+// the topmost window here is kept in color. p counts pixels from the top left.
+bool monitorLook(vec2 uv, out float pitch, out float brightness, out float grainAmount) {
+    bool color = false;
     pitch = 0.2; brightness = 1.0; grainAmount = 0.0;
 @MONITORS@
-    return true;
+    return !color;
 }
 
 // Value noise, hashing all four lattice corners at once. Float-only on purpose:
@@ -57,7 +64,7 @@ float bayer8(ivec2 p) {
 void main() {
     vec4 src = texture(tex, v_texcoord);
     float pitch, brightness, grainAmount;
-    if (!monitorLook(pitch, brightness, grainAmount)) { fragColor = src; return; }
+    if (!monitorLook(v_texcoord, pitch, brightness, grainAmount)) { fragColor = src; return; }
 
     vec3 c = clamp(src.rgb, 0.0, 1.0);
     ivec2 px = ivec2(gl_FragCoord.xy);

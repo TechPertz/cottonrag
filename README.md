@@ -10,10 +10,16 @@ fine cotton grain. Whole desktop, every app, full refresh rate. Free and open so
 ## Install
 
 ```sh
-cargo build --release
-install -Dm755 target/release/cottonrag ~/.local/bin/cottonrag
+./install.sh        # builds, installs to ~/.local/bin, and adds the Omarchy panel
 cottonrag toggle
 ```
+
+## The panel (Omarchy)
+
+A page icon in the bar. Click it for modes, schedule, grain, brightness and
+everything else; right-click to turn paper on or off. Arrow keys, Enter and
+Escape work too. It is also in the app launcher as Cottonrag. On other desktops,
+use the command.
 
 ## Use
 
@@ -24,6 +30,8 @@ cottonrag next              # step through modes
 cottonrag brightness -5     # dim the picture, not the backlight
 cottonrag texture 30        # grain strength
 cottonrag invert            # for dark themes
+cottonrag color             # keep the focused window in true color (again to undo)
+cottonrag autostart on      # start at login
 cottonrag restore           # put the screen back if anything goes wrong
 ```
 
@@ -39,19 +47,16 @@ hl.bind("SUPER + CTRL + Y", hl.dsp.exec_cmd("cottonrag toggle"))
 
 or for `hyprland.conf`: `bind = SUPER CTRL, Y, exec, cottonrag toggle`
 
-To start it at login, and have the screen put back even after a crash:
-
-```sh
-install -Dm644 contrib/cottonrag.service -t ~/.config/systemd/user
-systemctl --user enable --now cottonrag
-```
-
 ## Good to know
 
 - **Screenshots and screen sharing keep true colors.** Hyprland leaves screen
   shaders out of captures.
-- **Photos and video:** list apps under `true_color`, and a monitor returns to
-  normal while one is in front on it. `matte` mode keeps color everywhere.
+- **Photos and video:** any window can skip the filter. Switch one in the panel,
+  or list apps under `true_color`. The mask follows the window's final position,
+  so it runs slightly ahead of open, close and slide animations. Menus and panels
+  drawn over such a window are in color too. `matte` mode keeps color everywhere.
+- **Sliding:** the grain stays still while things move under it. "Switch
+  workspaces instantly" in the panel removes the most noticeable case.
 - **Dark themes** give dark gray pages. Use a light theme, or `cottonrag invert`.
 - **Night light stacks.** Turn off hyprsunset or similar, or colors shift twice.
 - **The mouse pointer** is drawn by the hardware and is not filtered unless you

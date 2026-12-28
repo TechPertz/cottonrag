@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "calebsmith.cottonrag",
+  "name": "Cottonrag",
+  "version": "0.1.0",
+  "author": "calebsmith",
+  "license": "MIT",
+  "description": "Make the screen look like paper: modes, grain, brightness and schedule",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Panel.qml" },
+  "barWidget": { "displayName": "Cottonrag", "description": "Paper screen controls", "category": "System", "allowMultiple": false, "defaultSection": "right" }
+}

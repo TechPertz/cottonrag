@@ -6,7 +6,7 @@ After=graphical-session.target
 [Service]
 ExecStart=%h/.local/bin/cottonrag daemon
 # Runs after any exit, crashes included, so the screen is never left dimmed.
-ExecStopPost=%h/.local/bin/cottonrag restore
+ExecStopPost=%h/.local/bin/cottonrag restore --after-exit
 Restart=on-failure
 RestartSec=2
 

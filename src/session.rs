@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 const SHADER: &str = "decoration:screen_shader";
+/// Not a real option: the workspace switch animation, kept beside them.
+const WORKSPACES: &str = "@workspaces";
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -35,16 +37,41 @@ impl Session {
     /// Sets an option, first recording the value to go back to.
     pub fn set(&mut self, option: &str, value: Value) -> Result<(), String> {
         let now = hypr::get(option)?;
-        if now != value && !ours(&now) {
+        if now == value {
+            return Ok(());
+        }
+        if !ours(&now) {
             self.options.insert(option.into(), now);
             self.save()?;
         }
         hypr::set(option, &value)
     }
 
+    /// Sets a bool or number while `on`, and puts it back when not.
+    pub fn hold(&mut self, on: bool, option: &str, value: Value) -> Result<(), String> {
+        if on { self.set(option, value) } else { self.unset(option) }
+    }
+
+    pub fn instant_workspaces(&mut self, on: bool) -> Result<(), String> {
+        if !on {
+            return self.unset(WORKSPACES);
+        }
+        let now = hypr::workspace_animation()?;
+        if now["enabled"] == true {
+            self.options.insert(WORKSPACES.into(), now);
+            self.save()?;
+            hypr::set_workspace_animation(&serde_json::json!({ "enabled": false }))?;
+        }
+        Ok(())
+    }
+
     pub fn unset(&mut self, option: &str) -> Result<(), String> {
         if let Some(old) = self.options.get(option) {
-            hypr::set(option, old)?;
+            if option == WORKSPACES {
+                hypr::set_workspace_animation(old)?;
+            } else {
+                hypr::set(option, old)?;
+            }
             self.options.remove(option);
             self.save()?;
         }
@@ -78,5 +105,6 @@ impl Session {
 pub fn restore() -> Result<(), String> {
     // Backlights first: they matter even if Hyprland is gone.
     backlight::release();
+    let _ = std::fs::remove_file(crate::runtime().join("status.json"));
     Session::load().clear_options()
 }

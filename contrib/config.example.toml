@@ -12,10 +12,12 @@ fade_minutes = 30        # how slowly the schedule moves between modes
 hold_backlight = "never"
 
 calm = false             # turn off animations and blur while paper is on
+instant_workspaces = false # switch workspaces without sliding under the grain
 filter_cursor = false    # also filter the mouse pointer (uses a software cursor)
 
-# A monitor goes back to true color while one of these apps is in front on it.
-# Window class, or title: plus a title. * matches anything.
+true_color_video = false # mpv, VLC, YouTube, Netflix and similar stay in color
+
+# Windows of these apps always skip the filter. Window class, or title: plus a title. * matches anything.
 true_color = ["mpv", "imv", "gimp*", "title:*YouTube*"]
 
 schedule = [

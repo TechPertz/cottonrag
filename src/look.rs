@@ -9,6 +9,13 @@ pub const MIN_BRIGHTNESS: f32 = 0.1;
 #[serde(try_from = "String")]
 pub struct Rgb(pub [f32; 3]);
 
+impl Rgb {
+    pub fn hex(&self) -> String {
+        let [r, g, b] = self.0.map(|c| (c * 255.0).round() as u8);
+        format!("#{r:02X}{g:02X}{b:02X}")
+    }
+}
+
 impl TryFrom<String> for Rgb {
     type Error = String;
     fn try_from(s: String) -> Result<Self, String> {
@@ -57,21 +64,35 @@ impl Mode {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
-    #[serde(deserialize_with = "clock")]
+    #[serde(deserialize_with = "clock_in", serialize_with = "clock_out")]
     pub at: u32,
     pub mode: String,
 }
-fn clock<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    let s = String::deserialize(d)?;
+pub fn parse_clock(s: &str) -> Result<u32, String> {
     s.split_once(':')
         .and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?)))
         .filter(|(h, m)| *h < 24 && *m < 60)
         .map(|(h, m)| h * 60 + m)
-        .ok_or_else(|| serde::de::Error::custom(format!("\"{s}\" is not a time like 18:30")))
+        .ok_or_else(|| format!("\"{s}\" is not a time like 18:30"))
 }
+fn clock_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    parse_clock(&String::deserialize(d)?).map_err(serde::de::Error::custom)
+}
+fn clock_out<S: serde::Serializer>(at: &u32, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&format!("{:02}:{:02}", at / 60, at % 60))
+}
+
+/// Built-in modes from day to night. Your own modes follow.
+const ORDER: [&str; 7] = ["paper", "matte", "eink", "sunset", "amber", "ember", "red"];
+
+/// What the "keep video in color" switch covers.
+const VIDEO: [&str; 9] = [
+    "mpv", "vlc", "*celluloid*", "title:*YouTube*", "title:*Netflix*", "title:*Twitch*", "title:*Prime Video*",
+    "title:*Disney+*", "title:*Hulu*",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -103,7 +124,9 @@ pub struct Config {
     pub fade_minutes: u32,
     pub hold_backlight: Hold,
     pub calm: bool,
+    pub instant_workspaces: bool,
     pub filter_cursor: bool,
+    pub true_color_video: bool,
     pub true_color: Vec<String>,
     pub schedule: Vec<Entry>,
     pub monitor: HashMap<String, Monitor>,
@@ -120,7 +143,9 @@ impl Default for Config {
             fade_minutes: 30,
             hold_backlight: Hold::Never,
             calm: false,
+            instant_workspaces: false,
             filter_cursor: false,
+            true_color_video: false,
             true_color: vec![],
             schedule: vec![e(7, "paper"), e(18, "amber"), e(22, "ember")],
             monitor: HashMap::new(),
@@ -155,12 +180,22 @@ impl Config {
         }
         Ok(c)
     }
+    /// Mode names, day to night, then custom ones.
+    pub fn mode_names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.modes.keys().cloned().collect();
+        v.sort_by_key(|n| ORDER.iter().position(|o| o == n).unwrap_or(ORDER.len()));
+        v
+    }
+    /// Apps that switch their monitor back to true color.
+    pub fn true_color_patterns(&self) -> Vec<&str> {
+        let video = if self.true_color_video { &VIDEO[..] } else { &[] };
+        self.true_color.iter().map(String::as_str).chain(video.iter().copied()).collect()
+    }
     pub fn check_mode(&self, name: &str) -> Result<(), String> {
         if name == "auto" || self.modes.contains_key(name) {
             return Ok(());
         }
-        let names: Vec<_> = self.modes.keys().map(String::as_str).collect();
-        Err(format!("no mode called \"{name}\". Modes: auto, {}", names.join(", ")))
+        Err(format!("no mode called \"{name}\". Modes: auto, {}", self.mode_names().join(", ")))
     }
 
     /// The mode's name and its look at `minute` of the day, part-way through a fade if one is on.
@@ -183,7 +218,7 @@ impl Config {
     }
 }
 
-/// Choices made from the command line. They win over the config and survive restarts.
+/// Choices made in the panel or on the command line. They win over the config and survive restarts.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -193,9 +228,37 @@ pub struct State {
     pub texture: Option<f32>,
     pub levels: Option<u32>,
     pub invert: bool,
+    pub calm: Option<bool>,
+    pub instant_workspaces: Option<bool>,
+    pub filter_cursor: Option<bool>,
+    pub true_color_video: Option<bool>,
+    pub hold_backlight: Option<bool>,
+    pub schedule: Option<Vec<Entry>>,
 }
 
 impl State {
+    /// The config with these choices on top.
+    pub fn over(&self, file: &Config) -> Config {
+        let mut c = file.clone();
+        c.calm = self.calm.unwrap_or(c.calm);
+        c.instant_workspaces = self.instant_workspaces.unwrap_or(c.instant_workspaces);
+        c.filter_cursor = self.filter_cursor.unwrap_or(c.filter_cursor);
+        c.true_color_video = self.true_color_video.unwrap_or(c.true_color_video);
+        match self.hold_backlight {
+            Some(false) => c.hold_backlight = Hold::Never,
+            Some(true) if c.hold_backlight == Hold::Never => c.hold_backlight = Hold::PluggedIn,
+            _ => {}
+        }
+        if let Some(s) = &self.schedule {
+            // A mode may have been removed from the config since this was saved.
+            let mut s: Vec<Entry> = s.iter().filter(|e| c.modes.contains_key(&e.mode)).cloned().collect();
+            s.sort_by_key(|e| e.at);
+            if !s.is_empty() {
+                c.schedule = s;
+            }
+        }
+        c
+    }
     fn path() -> PathBuf {
         crate::dir("XDG_STATE_HOME", ".local/state").join("cottonrag/state.json")
     }
@@ -259,6 +322,26 @@ mod tests {
     #[test]
     fn example_config_parses() {
         Config::parse(include_str!("../contrib/config.example.toml")).unwrap();
+    }
+
+    #[test]
+    fn choices_win_over_config_and_survive_a_removed_mode() {
+        let c = Config::parse("calm = true").unwrap();
+        let e = |at, m: &str| Entry { at, mode: m.into() };
+        let mut s = State { calm: Some(false), schedule: Some(vec![e(600, "gone"), e(60, "red")]), ..State::default() };
+        let o = s.over(&c);
+        assert!(!o.calm);
+        assert_eq!(o.schedule, vec![e(60, "red")]);
+        assert_eq!(serde_json::from_str::<State>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
+        s.schedule = Some(vec![e(600, "gone")]);
+        assert_eq!(s.over(&c).schedule, c.schedule);
+    }
+
+    #[test]
+    fn video_switch_adds_patterns() {
+        let on = Config::parse("true_color_video = true\ntrue_color = [\"imv\"]").unwrap();
+        assert!(on.true_color_patterns().contains(&"mpv") && on.true_color_patterns().contains(&"imv"));
+        assert!(Config::parse("").unwrap().true_color_patterns().is_empty());
     }
 
     #[test]

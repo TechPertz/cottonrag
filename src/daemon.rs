@@ -1,8 +1,8 @@
 //! Keeps the screen in step with the schedule, focused apps, config and commands.
-use crate::look::{glob, Config, Hold, State, MIN_BRIGHTNESS};
+use crate::look::{parse_clock, Config, Entry, Hold, Mode, State, MIN_BRIGHTNESS};
 use crate::session::Session;
 use crate::shader::{self, Screen};
-use crate::{backlight, hypr};
+use crate::{backlight, hypr, windows};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -49,7 +49,7 @@ fn now() -> (u32, u32) {
 }
 
 pub fn run() -> Result<(), String> {
-    let config = Config::load()?;
+    let file = Config::load()?;
     std::fs::create_dir_all(crate::runtime()).map_err(|e| e.to_string())?;
     if UnixStream::connect(socket()).is_ok() {
         return Err("already running".into());
@@ -86,39 +86,107 @@ pub fn run() -> Result<(), String> {
         }
     });
 
+    let state = State::load();
     let mut d = Daemon {
-        config,
-        state: State::load(),
+        config: state.over(&file),
+        file,
+        state,
         session: Session::load(),
         shown: None,
-        exempt: vec![],
+        chosen: HashMap::new(),
+        tracking: false,
+        places: vec![],
+        minute: 0,
         light: HashMap::new(),
         holding: false,
         raising: None,
         tx,
         error: None,
+        told: String::new(),
     };
     // Left over from a crash: put backlights back before deciding again.
     backlight::release();
     d.refresh();
     d.serve(rx);
+    let _ = std::fs::remove_file(status_file());
     let _ = std::fs::remove_file(socket());
     Ok(())
 }
 
+/// Current status as JSON, rewritten on every change so a panel can watch it.
+fn status_file() -> std::path::PathBuf {
+    crate::runtime().join("status.json")
+}
+
+/// Status for when no daemon is running.
+pub fn idle_status() -> Result<String, String> {
+    let file = Config::load()?;
+    let mut state = State::load();
+    let config = state.over(&file);
+    state.enabled = false;
+    Ok(describe(&config, &state).to_string())
+}
+
+/// The look for this minute, with the user's choices applied.
+fn current(config: &Config, state: &State) -> (String, Mode) {
+    let (name, mut m) = config.resolve(state.mode.as_ref().unwrap_or(&config.mode), now().0);
+    m.levels = state.levels.unwrap_or(m.levels);
+    m.texture = state.texture.or(config.texture).unwrap_or(m.texture);
+    (name, m)
+}
+
+fn brightness(config: &Config, state: &State) -> f32 {
+    state.brightness.unwrap_or(config.brightness).clamp(MIN_BRIGHTNESS, 1.0)
+}
+
+fn pc(v: f32) -> i32 {
+    (v * 100.0).round() as i32
+}
+
+fn describe(config: &Config, state: &State) -> Value {
+    let (name, m) = current(config, state);
+    let modes: Vec<Value> = config
+        .mode_names()
+        .iter()
+        .map(|n| {
+            let m = &config.modes[n];
+            json!({ "name": n, "about": m.about, "paper": m.paper.hex(), "ink": m.ink.hex(), "saturation": m.saturation })
+        })
+        .collect();
+    json!({
+        "enabled": state.enabled, "mode": name,
+        "auto": state.mode.as_ref().unwrap_or(&config.mode) == "auto",
+        "brightness": pc(brightness(config, state)), "texture": pc(m.texture), "levels": m.levels,
+        "invert": state.invert, "calm": config.calm, "instant_workspaces": config.instant_workspaces,
+        "filter_cursor": config.filter_cursor, "true_color_video": config.true_color_video,
+        "hold_backlight": config.hold_backlight != Hold::Never,
+        "schedule": config.schedule, "modes": modes, "autostart": crate::service::enabled(),
+        "customized": *state != State { enabled: state.enabled, ..State::default() },
+    })
+}
+
 struct Daemon {
+    /// The config file, and the same with the user's choices on top.
+    file: Config,
     config: Config,
     state: State,
     session: Session,
     /// The shader on screen, or None when off.
     shown: Option<String>,
-    /// Monitors left in true color because of the app on them.
-    exempt: Vec<i64>,
+    /// Windows the user switched to color (or back), by address. Forgotten when they close.
+    chosen: HashMap<String, bool>,
+    /// A window in color is on screen, so its position matters.
+    tracking: bool,
+    places: Vec<Value>,
+    /// Minute of the last full refresh.
+    minute: u32,
     light: HashMap<String, f32>,
     holding: bool,
     raising: Option<std::thread::JoinHandle<()>>,
     tx: Sender<Msg>,
     error: Option<String>,
+    /// What the status file says.
+    told: String,
 }
 
 impl Daemon {
@@ -128,10 +196,17 @@ impl Daemon {
         loop {
             let wait = match look_at {
                 Some(t) => t.saturating_duration_since(Instant::now()),
+                // Hyprland sends no event while a window is dragged or resized.
+                None if self.tracking => Duration::from_millis(80),
                 None => Duration::from_secs(61 - now().1.min(60) as u64),
             };
             match rx.recv_timeout(wait) {
                 Ok(Msg::Command(args, mut s)) => {
+                    if args == ["quit"] {
+                        self.quit();
+                        let _ = s.write_all(br#"{"Ok":"stopped"}"#);
+                        return;
+                    }
                     let r = self.command(&args);
                     let _ = s.write_all(serde_json::to_string(&r).unwrap().as_bytes());
                 }
@@ -146,11 +221,11 @@ impl Daemon {
                         "monitoraddedv2" | "monitorremovedv2" => {
                             look_at = Some(Instant::now() + Duration::from_millis(400));
                         }
-                        "activewindowv2" | "workspacev2" | "focusedmonv2" | "activespecialv2" | "closewindow"
-                        | "movewindowv2" | "windowtitlev2"
-                            if !self.config.true_color.is_empty() =>
+                        "activewindowv2" | "workspacev2" | "focusedmonv2" | "activespecialv2" | "openwindow" | "closewindow"
+                        | "movewindowv2" | "windowtitlev2" | "changefloatingmode" | "fullscreen" | "pin" | "togglegroup"
+                            if self.state.enabled && (!self.chosen.is_empty() || !self.config.true_color_patterns().is_empty()) =>
                         {
-                            look_at.get_or_insert(Instant::now() + Duration::from_millis(60));
+                            look_at.get_or_insert(Instant::now() + Duration::from_millis(15));
                         }
                         _ => {}
                     }
@@ -166,14 +241,12 @@ impl Daemon {
                     self.release();
                     return;
                 }
-                Ok(Msg::Quit) => {
-                    self.release();
-                    if let Err(e) = self.session.clear_options() {
-                        eprintln!("{e}");
-                    }
-                    return;
-                }
+                Ok(Msg::Quit) => return self.quit(),
                 Err(RecvTimeoutError::Timeout) => {
+                    // Between minutes, tracking only needs one cheap question.
+                    if look_at.is_none() && self.tracking && self.minute == now().0 && !self.moved() {
+                        continue;
+                    }
                     look_at = None;
                     self.refresh();
                 }
@@ -182,14 +255,38 @@ impl Daemon {
         }
     }
 
+    /// Whether any window changed place since the last look.
+    fn moved(&mut self) -> bool {
+        let Ok(c) = clients() else { return false };
+        let places: Vec<Value> = c.iter().map(|c| json!([c["address"], c["at"], c["size"], c["workspace"]["name"]])).collect();
+        let changed = places != self.places;
+        self.places = places;
+        changed
+    }
+
+    fn quit(&mut self) {
+        self.release();
+        if let Err(e) = self.session.clear_options() {
+            eprintln!("{e}");
+        }
+        // Gone before anyone is told we stopped, so a new daemon can start at once.
+        let _ = std::fs::remove_file(socket());
+    }
+
     fn refresh(&mut self) {
         self.error = self.apply().err();
         if let Some(e) = &self.error {
             eprintln!("{e}");
         }
+        let now = self.status(true);
+        if now != self.told && crate::write_atomic(&status_file(), &now).is_ok() {
+            self.told = now;
+        }
     }
 
     fn apply(&mut self) -> Result<(), String> {
+        self.tracking = false;
+        self.minute = now().0;
         if !self.state.enabled {
             self.release();
             if self.shown.take().is_some() || self.session_dirty() {
@@ -199,46 +296,35 @@ impl Daemon {
         }
         let monitors = hypr::json("monitors")?;
         let monitors = monitors.as_array().cloned().unwrap_or_default();
-        self.exempt = if self.config.true_color.is_empty() { vec![] } else { self.find_exempt(&monitors)? };
         self.backlights(&monitors);
 
-        let (_, mode) = self.mode();
-        let screens: Vec<Screen> = monitors.iter().map(|m| self.screen(m, mode.texture)).collect();
+        let (_, mode) = current(&self.config, &self.state);
+        let mut screens: Vec<Screen> = monitors.iter().map(|m| self.screen(m, mode.texture)).collect();
+        let patterns = self.config.true_color_patterns();
+        if !patterns.is_empty() || !self.chosen.is_empty() {
+            let clients = clients()?;
+            self.chosen.retain(|a, _| clients.iter().any(|c| windows::address(c) == a));
+            let rounding = hypr::get("decoration:rounding")?.as_f64().unwrap_or(0.0) as f32;
+            for (s, m) in screens.iter_mut().zip(&monitors) {
+                s.windows = windows::rects(m, &clients, &patterns, &self.chosen, rounding);
+                self.tracking |= !s.windows.is_empty();
+            }
+        }
         let source = shader::render(&mode, self.state.invert, &screens);
-        if self.shown.as_ref() == Some(&source) {
-            return Ok(());
+        if self.shown.as_ref() != Some(&source) {
+            self.session.show(&source)?;
+            self.shown = Some(source);
         }
-        self.session.show(&source)?;
-        self.shown = Some(source);
-        if self.config.calm {
-            self.session.set("animations:enabled", false.into())?;
-            self.session.set("decoration:blur:enabled", false.into())?;
-        }
-        if self.config.filter_cursor {
-            self.session.set("cursor:no_hardware_cursors", 1.into())?;
-        }
-        Ok(())
+        let c = &self.config;
+        self.session.hold(c.calm, "animations:enabled", false.into())?;
+        self.session.hold(c.calm, "decoration:blur:enabled", false.into())?;
+        self.session.hold(c.filter_cursor, "cursor:no_hardware_cursors", 1.into())?;
+        self.session.instant_workspaces(c.instant_workspaces)
     }
 
     fn session_dirty(&self) -> bool {
         hypr::get("decoration:screen_shader")
             .is_ok_and(|v| v.as_str().is_some_and(|s| std::path::Path::new(s).starts_with(crate::runtime())))
-    }
-
-    fn mode(&self) -> (String, crate::look::Mode) {
-        let name = self.state.mode.as_ref().unwrap_or(&self.config.mode);
-        let (name, mut m) = self.config.resolve(name, now().0);
-        if let Some(l) = self.state.levels {
-            m.levels = l;
-        }
-        if let Some(t) = self.state.texture.or(self.config.texture) {
-            m.texture = t;
-        }
-        (name, m)
-    }
-
-    fn brightness(&self) -> f32 {
-        self.state.brightness.unwrap_or(self.config.brightness).clamp(MIN_BRIGHTNESS, 1.0)
     }
 
     fn screen(&self, m: &Value, texture: f32) -> Screen {
@@ -249,39 +335,17 @@ impl Daemon {
         // Some screens (TVs, virtual outputs) report no size; assume a desktop pitch.
         let pitch = if f("physicalWidth") > 50.0 { f("physicalWidth") / f("width") } else { 0.265 / f("scale").max(0.5) };
         let light = self.light.get(name).copied().unwrap_or(1.0);
+        // Odd transforms are quarter turns.
+        let turned = m["transform"].as_i64().unwrap_or(0) % 2 == 1;
         Screen {
             id,
-            enabled: own.is_none_or(|o| o.enabled) && !self.exempt.contains(&id),
+            size: if turned { (f("height"), f("width")) } else { (f("width"), f("height")) },
+            windows: vec![],
+            enabled: own.is_none_or(|o| o.enabled),
             pitch: pitch.clamp(0.03, 1.0),
-            brightness: (self.brightness() * own.map_or(1.0, |o| o.brightness) * light).clamp(MIN_BRIGHTNESS, 1.0),
+            brightness: (brightness(&self.config, &self.state) * own.map_or(1.0, |o| o.brightness) * light).clamp(MIN_BRIGHTNESS, 1.0),
             texture: own.and_then(|o| o.texture).unwrap_or(texture),
         }
-    }
-
-    /// Monitors whose most recently focused visible window is a true-color app.
-    fn find_exempt(&self, monitors: &[Value]) -> Result<Vec<i64>, String> {
-        let clients = hypr::json("clients")?;
-        let clients = clients.as_array().cloned().unwrap_or_default();
-        let is_match = |c: &Value| {
-            let s = |k: &str| c[k].as_str().unwrap_or("").to_string();
-            self.config.true_color.iter().any(|p| match p.strip_prefix("title:") {
-                Some(t) => glob(t, &s("title")),
-                None => glob(p, &s("class")),
-            })
-        };
-        Ok(monitors
-            .iter()
-            .filter(|m| {
-                let special = m["specialWorkspace"]["name"].as_str().unwrap_or("");
-                let shown = if special.is_empty() { m["activeWorkspace"]["name"].as_str().unwrap_or("") } else { special };
-                clients
-                    .iter()
-                    .filter(|c| c["workspace"]["name"] == shown && c["mapped"] != false)
-                    .min_by_key(|c| c["focusHistoryID"].as_i64().unwrap_or(i64::MAX))
-                    .is_some_and(is_match)
-            })
-            .filter_map(|m| m["id"].as_i64())
-            .collect())
     }
 
     fn backlights(&mut self, monitors: &[Value]) {
@@ -331,9 +395,38 @@ impl Daemon {
         let mut next = self.state.clone();
         match args.first().map(String::as_str).unwrap_or("") {
             "ping" => return Ok("ok".into()),
+            "refresh" => {}
+            "windows" => return self.windows(),
+            // The focused window, or one by address. Without on/off it flips.
+            "color" => {
+                if !self.state.enabled {
+                    return Err("paper is off, so everything is already in color".into());
+                }
+                let clients = clients()?;
+                let (want, set) = match arg {
+                    Some("on" | "off") => (None, arg),
+                    _ => (arg.map(String::from), args.get(2).map(String::as_str)),
+                };
+                let target = match want {
+                    Some(a) => a,
+                    None => windows::address(&hypr::json("activewindow")?).to_string(),
+                };
+                let c = clients.iter().find(|c| windows::address(c) == target).ok_or("no such window")?;
+                let v = match set {
+                    Some(s) => on_off(s)?,
+                    None => !windows::in_color(c, &self.config.true_color_patterns(), &self.chosen),
+                };
+                self.chosen.insert(target, v);
+                self.refresh();
+                return match &self.error {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(format!("{}: {}", c["class"].as_str().unwrap_or("window"), if v { "in color" } else { "filtered" })),
+                };
+            }
             "status" => return Ok(self.status(arg == Some("--json"))),
             "reload" => {
-                self.config = Config::load()?;
+                self.file = Config::load()?;
+                self.config = self.state.over(&self.file);
                 // Start over so options turned off in the config are put back.
                 self.release();
                 self.session.clear_options()?;
@@ -355,8 +448,8 @@ impl Daemon {
                 next.enabled = true;
             }
             "next" => {
-                let names: Vec<&String> = self.config.modes.keys().collect();
-                let i = names.iter().position(|n| **n == self.mode().0).map_or(0, |i| (i + 1) % names.len());
+                let names = self.config.mode_names();
+                let i = names.iter().position(|n| *n == current(&self.config, &self.state).0).map_or(0, |i| (i + 1) % names.len());
                 next.mode = Some(names[i].clone());
                 next.enabled = true;
             }
@@ -364,7 +457,7 @@ impl Daemon {
                 let s = arg.ok_or("brightness needs a number, like 70, +5 or -5")?;
                 let v = if s.starts_with(['+', '-']) {
                     let step: f32 = s.trim_end_matches('%').parse().map_err(|_| format!("\"{s}\" is not a number"))?;
-                    self.brightness() + step / 100.0
+                    brightness(&self.config, &self.state) + step / 100.0
                 } else {
                     percent(arg, "brightness")?
                 };
@@ -381,13 +474,49 @@ impl Daemon {
                 }
                 next.levels = Some(n);
             }
-            "invert" => next.invert = !next.invert,
+            "invert" => {
+                next.invert = match arg {
+                    None => !next.invert,
+                    Some(v) => on_off(v)?,
+                }
+            }
+            "set" => {
+                let v = on_off(args.get(2).map(String::as_str).unwrap_or(""))?;
+                match arg.unwrap_or("") {
+                    "calm" => next.calm = Some(v),
+                    "instant-workspaces" => next.instant_workspaces = Some(v),
+                    "filter-cursor" => next.filter_cursor = Some(v),
+                    "true-color-video" => next.true_color_video = Some(v),
+                    "hold-backlight" => next.hold_backlight = Some(v),
+                    other => return Err(format!("no setting called \"{other}\"")),
+                }
+            }
+            "schedule" => {
+                let mut s = vec![];
+                for a in &args[1..] {
+                    let (at, mode) = a.split_once('=').ok_or(format!("\"{a}\" should look like 18:00=amber"))?;
+                    if mode == "auto" {
+                        return Err("a schedule needs real modes, not auto".into());
+                    }
+                    self.config.check_mode(mode)?;
+                    let at = parse_clock(at)?;
+                    if s.iter().any(|e: &Entry| e.at == at) {
+                        return Err("two schedule entries have the same time".into());
+                    }
+                    s.push(Entry { at, mode: mode.into() });
+                }
+                if s.is_empty() {
+                    return Err("give at least one entry, like 18:00=amber".into());
+                }
+                next.schedule = Some(s);
+            }
             "reset" => next = State { enabled: next.enabled, ..State::default() },
             other => return Err(format!("no command called \"{other}\". Try `cottonrag help`")),
         }
         if next != self.state {
             next.save()?;
             self.state = next;
+            self.config = self.state.over(&self.file);
         }
         self.refresh();
         match &self.error {
@@ -396,29 +525,54 @@ impl Daemon {
         }
     }
 
+    /// Windows on screen now, for the panel.
+    fn windows(&self) -> Result<String, String> {
+        let monitors = hypr::json("monitors")?;
+        let (clients, patterns) = (clients()?, self.config.true_color_patterns());
+        let mut list = vec![];
+        for m in monitors.as_array().into_iter().flatten() {
+            for c in windows::stack(m, &clients) {
+                list.push(json!({ "address": c["address"], "class": c["class"], "title": c["title"],
+                                  "color": windows::in_color(c, &patterns, &self.chosen) }));
+            }
+        }
+        Ok(json!(list).to_string())
+    }
+
     fn status(&self, as_json: bool) -> String {
-        let (name, m) = self.mode();
-        let auto = self.state.mode.as_ref().unwrap_or(&self.config.mode) == "auto";
-        let pc = |v: f32| (v * 100.0).round() as i32;
+        let mut v = describe(&self.config, &self.state);
         if as_json {
-            return json!({
-                "enabled": self.state.enabled, "mode": name, "auto": auto,
-                "brightness": pc(self.brightness()), "texture": pc(m.texture), "levels": m.levels,
-                "invert": self.state.invert, "true_color_monitors": self.exempt,
-                "holding_backlight": self.holding, "error": self.error,
-            })
-            .to_string();
+            v["error"] = json!(self.error);
+            return v.to_string();
         }
         if !self.state.enabled {
             return "off".into();
         }
-        let mut s = format!("{name}{}, brightness {}%, texture {}%", if auto { " (auto)" } else { "" }, pc(self.brightness()), pc(m.texture));
-        if m.levels > 0 {
-            s += &format!(", {} grays", m.levels);
+        let mut s = format!(
+            "{}{}, brightness {}%, texture {}%",
+            v["mode"].as_str().unwrap_or(""),
+            if v["auto"] == true { " (auto)" } else { "" },
+            v["brightness"],
+            v["texture"]
+        );
+        if v["levels"] != 0 {
+            s += &format!(", {} grays", v["levels"]);
         }
         if self.state.invert {
             s += ", inverted";
         }
         s
+    }
+}
+
+fn clients() -> Result<Vec<Value>, String> {
+    Ok(hypr::json("clients")?.as_array().cloned().unwrap_or_default())
+}
+
+fn on_off(s: &str) -> Result<bool, String> {
+    match s {
+        "on" | "true" => Ok(true),
+        "off" | "false" => Ok(false),
+        _ => Err("say on or off".into()),
     }
 }
