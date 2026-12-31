@@ -119,34 +119,3 @@ final class Overlay {
         }
     }
 }
-
-/// A space of our own that is always shown. A window that joins all Spaces is still drawn once in
-/// each and slides with them, and its backdrop loses the filter on the way. This one stays put.
-///
-/// These calls are private too. Without them the overlay works as an ordinary window on all Spaces.
-private enum FixedSpace {
-    private typealias Connection = @convention(c) () -> Int32
-    private typealias Create = @convention(c) (Int32, Int32, Int32) -> UInt64
-    private typealias SetLevel = @convention(c) (Int32, UInt64, Int32) -> Void
-    private typealias Show = @convention(c) (Int32, CFArray) -> Void
-    private typealias Move = @convention(c) (Int32, UInt64, CFArray, Int32) -> Void
-
-    private static func find<T>(_ name: String, _: T.Type) -> T? {
-        dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: T.self) }
-    }
-
-    /// Made once; the window server removes it when the app exits.
-    private static let move: ((CFArray) -> Void)? = {
-        guard let connection = find("SLSMainConnectionID", Connection.self), let create = find("SLSSpaceCreate", Create.self),
-            let setLevel = find("SLSSpaceSetAbsoluteLevel", SetLevel.self), let show = find("SLSShowSpaces", Show.self),
-            let move = find("SLSSpaceAddWindowsAndRemoveFromSpaces", Move.self)
-        else { return nil }
-        let me = connection(), space = create(me, 1, 0)
-        guard space != 0 else { return nil }
-        setLevel(me, space, 0)  // level with the desktop's Spaces, so below the lock screen
-        show(me, [space] as CFArray)
-        return { move(me, space, $0, 7) }  // 7: out of every other kind of space
-    }()
-
-    static func hold(_ window: NSWindow) { move?([window.windowNumber] as CFArray) }
-}
